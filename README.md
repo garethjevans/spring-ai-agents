@@ -22,12 +22,27 @@ The report is streamed to the console using `agent.run(...)` and its event `Sour
 gradle bootRun --args="CVE-2022-22965"
 ```
 
+To use the `ModelGraphAgent` version instead (two explicit stages with typed output, returns a `CveReport`):
+
+```
+gradle bootRun --args="--graph CVE-2022-22965"
+```
+
 The model is configured in `src/main/resources/application.properties` (`claude-sonnet-5-5`).
 
 ## Layout
 
 - `Application.java` - builds the `ChatClientAgent` (system prompt + tools) and streams the run.
+- `CveGraphAgent.java` - the same task as a `ModelGraphAgent`: `locate` (CVE -> `FixInfo`) then `assess` (-> `CveReport`), each a tool-call loop.
 - `CveTools.java` - read-only tools: `lookupCve` (OSV/NVD) and `githubApi` (GitHub REST GET).
+
+## Tests
+
+```
+gradle test
+```
+
+Tests run offline: `ScriptedChatModel` (from `spring-ai-agent-test`) stands in for Claude and a stub class stands in for the tools, so no API key or network is needed. They run in CI via `.github/workflows/ci.yml`.
 
 ## Behind a TLS-intercepting proxy
 

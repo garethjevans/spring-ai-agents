@@ -6,6 +6,7 @@ import org.springframework.ai.agent.AgentEvent;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
+import com.example.agent.CveGraphAgent.CveReport;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.frame.ChatModelFrame.TextDelta;
@@ -46,14 +47,26 @@ public class Application {
     }
 
     @Bean
-    CommandLineRunner run(Agent<String, String> cveAgent) {
+    Agent<String, CveReport> cveGraphAgent(ChatModel chatModel) {
+        return CveGraphAgent.create(chatModel, new CveTools());
+    }
+
+    @Bean
+    CommandLineRunner run(Agent<String, String> cveAgent, Agent<String, CveReport> cveGraphAgent) {
         return args -> {
-            if (args.length != 1 || !CveTools.CVE_ID.matcher(args[0]).matches()) {
-                System.err.println("Usage: bootRun --args=\"CVE-YYYY-NNNN\"");
+            boolean graph = args.length == 2 && args[0].equals("--graph");
+            String cve = args.length > 0 ? args[args.length - 1] : "";
+            if (!(args.length == 1 || graph) || !CveTools.CVE_ID.matcher(cve).matches()) {
+                System.err.println("Usage: bootRun --args=\"[--graph] CVE-YYYY-NNNN\"");
+                return;
+            }
+            if (graph) {
+                // ModelGraphAgent: typed result from a two-stage graph
+                System.out.println(cveGraphAgent.result(cve).output());
                 return;
             }
             // agent.run(...) returns immediately; events are streamed as the model produces them
-            try (AgentRun<String> run = cveAgent.run("Analyse " + args[0])) {
+            try (AgentRun<String> run = cveAgent.run("Analyse " + cve)) {
                 Source<AgentEvent> events = run.events();
                 while (events.receiveNext()) {
                     if (events.next() instanceof ModelFrameEvent(var path, TextDelta(var text))) {
