@@ -6,7 +6,12 @@ import org.springframework.ai.agent.AgentEvent;
 import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
+import com.example.agent.CveApprovalAgent.ActionResult;
+import com.example.agent.CveApprovalAgent.Decision;
 import com.example.agent.CveGraphAgent.CveReport;
+import java.util.Scanner;
+import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.checkpoint.InMemoryCheckpointStore;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.frame.ChatModelFrame.TextDelta;
@@ -52,12 +57,38 @@ public class Application {
     }
 
     @Bean
-    CommandLineRunner run(Agent<String, String> cveAgent, Agent<String, CveReport> cveGraphAgent) {
+    Agent<String, ActionResult> cveApprovalAgent(ChatModel chatModel) {
+        // dry-run actions + in-memory checkpoints: swap in real actions / a FileCheckpointStore as needed
+        return CveApprovalAgent.create(chatModel, BackportActions.dryRun(), new InMemoryCheckpointStore(),
+                new CveTools());
+    }
+
+    @Bean
+    CommandLineRunner run(Agent<String, String> cveAgent, Agent<String, CveReport> cveGraphAgent,
+            Agent<String, ActionResult> cveApprovalAgent) {
         return args -> {
             boolean graph = args.length == 2 && args[0].equals("--graph");
+            boolean approve = args.length == 2 && args[0].equals("--approve");
             String cve = args.length > 0 ? args[args.length - 1] : "";
-            if (!(args.length == 1 || graph) || !CveTools.CVE_ID.matcher(cve).matches()) {
-                System.err.println("Usage: bootRun --args=\"[--graph] CVE-YYYY-NNNN\"");
+            if (!(args.length == 1 || graph || approve) || !CveTools.CVE_ID.matcher(cve).matches()) {
+                System.err.println("Usage: bootRun --args=\"[--graph|--approve] CVE-YYYY-NNNN\"");
+                return;
+            }
+            if (approve) {
+                // human in the loop: the run pauses at the approval node, then resumes with the reviewer's answer
+                try {
+                    System.out.println(cveApprovalAgent.result(cve).output());
+                }
+                catch (InteractionRequiredException pause) {
+                    CveReport report = (CveReport) pause.getPayload();
+                    System.out.println(report);
+                    System.out.print("\nProceed with backport actions? [y/N] ");
+                    Scanner in = new Scanner(System.in);
+                    boolean yes = in.hasNextLine() && in.nextLine().trim().equalsIgnoreCase("y");
+                    Decision decision = new Decision(yes, yes ? "approved at the console" : "rejected at the console",
+                            report);
+                    System.out.println(cveApprovalAgent.resumeResult(pause.getRunId(), decision).output());
+                }
                 return;
             }
             if (graph) {

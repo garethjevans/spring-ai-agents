@@ -28,12 +28,21 @@ To use the `ModelGraphAgent` version instead (two explicit stages with typed out
 gradle bootRun --args="--graph CVE-2022-22965"
 ```
 
+To add a human approval step before any side effects:
+
+```
+gradle bootRun --args="--approve CVE-2022-22965"
+```
+
+The run pauses after the assessment, shows the report and asks `Proceed with backport actions? [y/N]`. Only on `y` does the `act` stage run (`BackportActions`; the default is a dry run that just lists the PRs it would open). Resuming needs a checkpoint store: the CLI uses an in-memory one, use `FileCheckpointStore` to let a run wait across restarts.
+
 The model is configured in `src/main/resources/application.properties` (`claude-sonnet-5-5`).
 
 ## Layout
 
 - `Application.java` - builds the `ChatClientAgent` (system prompt + tools) and streams the run.
 - `CveGraphAgent.java` - the same task as a `ModelGraphAgent`: `locate` (CVE -> `FixInfo`) then `assess` (-> `CveReport`), each a tool-call loop.
+- `CveApprovalAgent.java` - adds an interrupt (human approval) node and an `act` node; `BackportActions.java` is the side-effecting step.
 - `CveTools.java` - read-only tools: `lookupCve` (OSV/NVD) and `githubApi` (GitHub REST GET).
 
 ## Tests

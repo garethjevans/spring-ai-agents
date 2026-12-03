@@ -61,20 +61,24 @@ public final class CveGraphAgent {
     private CveGraphAgent() {
     }
 
-    public static Graph<String, CveReport> graph() {
-        Graph<String, FixInfo> locate = ToolCallLoop.builder()
+    static Graph<String, FixInfo> locateGraph() {
+        return ToolCallLoop.builder()
                 .inputType(String.class, cveId -> LOCATE_PROMPT.formatted(cveId))
                 .outputType(FixInfo.class)
                 .build();
+    }
 
-        Graph<FixInfo, CveReport> assess = ToolCallLoop.builder()
+    static Graph<FixInfo, CveReport> assessGraph() {
+        return ToolCallLoop.builder()
                 .inputType(FixInfo.class, f -> ASSESS_PROMPT.formatted(f.repository(), f.fixCommit(),
                         f.firstFixedRelease(), f.affectedReleaseLines()))
                 .outputType(CveReport.class)
                 .build();
+    }
 
-        return Graph.sequence(AgentNodes.subgraph("locate", locate))
-                .then(AgentNodes.subgraph("assess", assess))
+    public static Graph<String, CveReport> graph() {
+        return Graph.sequence(AgentNodes.subgraph("locate", locateGraph()))
+                .then(AgentNodes.subgraph("assess", assessGraph()))
                 .build();
     }
 
