@@ -1,9 +1,14 @@
 package com.example.agent;
 
+import io.spring.streamsource.Source;
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentEvent;
+import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
+import org.springframework.ai.agent.model.ModelEvent.ModelFrameEvent;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.frame.ChatModelFrame.TextDelta;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -12,20 +17,52 @@ import org.springframework.context.annotation.Bean;
 @SpringBootApplication
 public class Application {
 
+    private static final String INSTRUCTIONS = """
+            You are a vulnerability research agent. Given a CVE id, do the following using your tools:
+            1. Look up the CVE (lookupCve) and identify the affected project and its GitHub repository
+               (from OSV package/ranges or reference URLs). If it is not a GitHub project, say so and stop.
+            2. Determine whether a fix already exists: look for fix commits/PRs in the references, and
+               confirm via githubApi (commit, PR, tags/releases) which release first contains the fix.
+            3. Determine which older release lines are affected and whether the fix was already backported
+               (e.g. released in older maintenance branches/tags). If not, assess whether the fix could be
+               backported: inspect the fix diff, check if the touched files/code exist on the older
+               branches (compare/contents), and note risks such as API or dependency differences.
+            Be efficient with tool calls and never guess; say what you could not verify.
+            Finish with a short report with sections: Repository, Fix status, Affected versions,
+            Backport assessment (per release line: already fixed / backportable / not backportable, with reasons).
+            """;
+
     public static void main(String[] args) {
         SpringApplication.run(Application.class, args);
     }
 
     @Bean
-    Agent<String, String> assistant(ChatModel chatModel) {
-        return ChatClientAgent.of(ChatClient.create(chatModel));
+    Agent<String, String> cveAgent(ChatModel chatModel) {
+        ChatClient client = ChatClient.builder(chatModel)
+                .defaultSystem(INSTRUCTIONS)
+                .defaultTools(new CveTools())
+                .build();
+        return ChatClientAgent.of(client);
     }
 
     @Bean
-    CommandLineRunner run(Agent<String, String> assistant) {
+    CommandLineRunner run(Agent<String, String> cveAgent) {
         return args -> {
-            String question = args.length > 0 ? String.join(" ", args) : "Say hello in one sentence.";
-            System.out.println(assistant.result(question).output());
+            if (args.length != 1 || !CveTools.CVE_ID.matcher(args[0]).matches()) {
+                System.err.println("Usage: bootRun --args=\"CVE-YYYY-NNNN\"");
+                return;
+            }
+            // agent.run(...) returns immediately; events are streamed as the model produces them
+            try (AgentRun<String> run = cveAgent.run("Analyse " + args[0])) {
+                Source<AgentEvent> events = run.events();
+                while (events.receiveNext()) {
+                    if (events.next() instanceof ModelFrameEvent(var path, TextDelta(var text))) {
+                        System.out.print(text);
+                        System.out.flush();
+                    }
+                }
+                System.out.println();
+            }
         };
     }
 }
