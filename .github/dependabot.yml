@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      spring:
+        patterns: ["org.springframework*", "org.springframework.boot*"]
+    ignore:
+      # Spring AI / Spring AI Agent are pinned deliberately: Agent 0.8.0 targets Spring AI 2.1.
+      - dependency-name: "org.springframework.ai:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "org.springframework.experimental.ai:*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
