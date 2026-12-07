@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CVE backport agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#d9dee6;
+          --pending:#b9c0cb; --run:#2f6fed; --done:#1f9d55; --wait:#d98a00; --fail:#d03b3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  form { display:flex; gap:8px; }
+  input[type=text] { flex:1; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { padding:8px 14px; border:0; border-radius:6px; font:inherit; cursor:pointer; background:var(--run); color:#fff; }
+  button.secondary { background:#e8ebf0; color:var(--ink); }
+  button.danger { background:var(--fail); }
+  button.ok { background:var(--done); }
+  button:disabled { opacity:.5; cursor:default; }
+  .flow { display:flex; align-items:center; gap:0; flex-wrap:wrap; }
+  .stage { border:2px solid var(--pending); border-radius:8px; padding:10px 16px; min-width:110px; text-align:center;
+           color:var(--mute); background:#fff; transition: all .2s; }
+  .stage small { display:block; font-size:12px; }
+  .arrow { color:var(--pending); padding:0 8px; font-size:20px; }
+  .stage.running { border-color:var(--run); color:var(--run); animation:pulse 1.2s infinite; }
+  .stage.done { border-color:var(--done); color:var(--done); }
+  .stage.waiting { border-color:var(--wait); color:var(--wait); background:#fff8e8; }
+  .stage.failed { border-color:var(--fail); color:var(--fail); }
+  @keyframes pulse { 50% { box-shadow:0 0 0 4px rgba(47,111,237,.18); } }
+  #log { font:13px/1.4 ui-monospace, Menlo, monospace; max-height:220px; overflow:auto; white-space:pre-wrap;
+         background:#0f1620; color:#d7e0ee; border-radius:6px; padding:10px; margin:0; }
+  #log .tool { color:#8fd0ff; } #log .evt { color:#9aa7b8; }
+  dl { display:grid; grid-template-columns: 150px 1fr; gap:4px 12px; margin:0 0 12px; }
+  dt { color:var(--mute); } dd { margin:0; word-break:break-all; }
+  .line { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; }
+  .line label { display:flex; gap:8px; align-items:baseline; cursor:pointer; font-weight:600; }
+  .verdict { font-size:12px; padding:1px 8px; border-radius:10px; color:#fff; background:var(--mute); font-weight:500; }
+  .verdict.ALREADY_FIXED { background:var(--done); } .verdict.BACKPORTABLE { background:var(--run); }
+  .verdict.NOT_BACKPORTABLE { background:var(--fail); }
+  .reason { color:var(--mute); margin:4px 0 0 26px; font-size:13px; }
+  textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; margin:6px 0 12px; }
+  .buttons { display:flex; gap:8px; }
+  .hidden { display:none; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  .err { color:var(--fail); }
+</style>
+</head>
+<body>
+<main>
+  <h1>CVE fix &amp; backport agent</h1>
+
+  <div class="card">
+    <form id="start">
+      <input type="text" id="cve" placeholder="CVE-2022-22965" pattern="CVE-\d{4}-\d{4,}" required>
+      <button type="submit" id="go">Analyse</button>
+    </form>
+    <div id="startError" class="err"></div>
+  </div>
+
+  <div class="card">
+    <div class="flow" id="flow">
+      <div class="stage" data-node="locate">locate<small>find repo &amp; fix</small></div><span class="arrow">&rarr;</span>
+      <div class="stage" data-node="assess">assess<small>backport options</small></div><span class="arrow">&rarr;</span>
+      <div class="stage" data-node="approve">approve<small>human review</small></div><span class="arrow">&rarr;</span>
+      <div class="stage" data-node="act">act<small>open backports</small></div>
+    </div>
+  </div>
+
+  <div class="card hidden" id="approval">
+    <h2>Approval needed</h2>
+    <dl id="summary"></dl>
+    <div id="lines"></div>
+    <textarea id="note" rows="2" placeholder="Note (optional)"></textarea>
+    <div class="buttons">
+      <button class="ok" id="approve">Approve selected lines</button>
+      <button class="danger" id="reject">Reject</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="resultCard">
+    <h2>Result</h2>
+    <div id="result"></div>
+  </div>
+
+  <div class="card">
+    <h2>Activity</h2>
+    <pre id="log"></pre>
+  </div>
+</main>
+
+<script>
+// All server/model text is inserted with textContent (never innerHTML): model output is untrusted.
+const $ = id => document.getElementById(id);
+const STAGES = ['locate', 'assess', 'approve', 'act'];
+let runId = null, source = null, pending = null;
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  kids.forEach(k => e.append(k));
+  return e;
+}
+
+function setStage(node, cls) {
+  const s = document.querySelector(`.stage[data-node="${node}"]`);
+  if (s) s.className = 'stage ' + cls;
+}
+
+function resetUi() {
+  STAGES.forEach(n => setStage(n, ''));
+  $('log').textContent = '';
+  $('approval').classList.add('hidden');
+  $('resultCard').classList.add('hidden');
+  pending = null;
+}
+
+function log(text, cls) {
+  const span = el('span', { className: cls || '', textContent: text });
+  $('log').append(span);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+function showApproval(report) {
+  pending = report;
+  const dl = $('summary'); dl.replaceChildren();
+  [['CVE', report.cveId], ['Repository', report.repository], ['Fix commit', report.fixCommit],
+   ['First fixed release', report.firstFixedRelease]]
+    .forEach(([k, v]) => dl.append(el('dt', { textContent: k }), el('dd', { textContent: v ?? '' })));
+  const lines = $('lines'); lines.replaceChildren();
+  (report.backports || []).forEach((b, i) => {
+    const cb = el('input', { type: 'checkbox', checked: b.verdict === 'BACKPORTABLE', value: b.releaseLine });
+    lines.append(el('div', { className: 'line' },
+      el('label', {}, cb, b.releaseLine, el('span', { className: 'verdict ' + b.verdict, textContent: b.verdict })),
+      el('div', { className: 'reason', textContent: b.reasoning || '' })));
+  });
+  if (!(report.backports || []).length) lines.append(el('div', { className: 'reason', textContent: 'No release lines were assessed.' }));
+  $('approval').classList.remove('hidden');
+  $('approval').scrollIntoView({ behavior: 'smooth' });
+}
+
+function showResult(r) {
+  $('approval').classList.add('hidden');
+  const box = $('result'); box.replaceChildren();
+  box.append(el('p', { textContent: r.approved ? 'Approved' + (r.note ? ': ' + r.note : '')
+                                              : 'Rejected' + (r.note ? ': ' + r.note : '') }));
+  if (r.actions && r.actions.length) box.append(el('ul', {}, ...r.actions.map(a => el('li', { textContent: a }))));
+  else box.append(el('p', { className: 'reason', textContent: 'No actions were taken.' }));
+  $('resultCard').classList.remove('hidden');
+}
+
+function handle(e) {
+  switch (e.type) {
+    case 'node_started':   setStage(e.node, 'running'); log(`\n== ${e.node} ==\n`, 'evt'); break;
+    case 'node_completed': if (e.node !== 'approve') setStage(e.node, 'done'); break;
+    case 'text':           log(e.text); break;
+    case 'tool':           log(`\n[tool] ${e.text}\n`, 'tool'); break;
+    case 'interrupted':    setStage('approve', 'waiting'); showApproval(e.data); log('\nWaiting for approval...\n', 'evt'); break;
+    case 'decision':       setStage('approve', 'done'); log(`\n${e.text}\n`, 'evt'); break;
+    case 'completed':      STAGES.forEach(n => setStage(n, 'done')); showResult(e.data); break;
+    case 'failed':
+      document.querySelectorAll('.stage.running').forEach(s => s.className = 'stage failed');
+      log(`\nFAILED: ${e.text}\n`, 'err'); break;
+  }
+}
+
+function follow(id) {
+  if (source) source.close();
+  runId = id;
+  history.replaceState(null, '', '#' + id);
+  source = new EventSource(`/runs/${id}/events`);   // replays history, then live
+  source.onmessage = m => handle(JSON.parse(m.data));
+  source.onerror = () => {};   // the browser reconnects; server replays from the start
+}
+
+$('start').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('startError').textContent = '';
+  resetUi();
+  const res = await fetch('/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                     body: JSON.stringify({ cveId: $('cve').value.trim() }) });
+  if (!res.ok) { $('startError').textContent = (await res.json()).error || 'Request failed'; return; }
+  follow((await res.json()).runId);
+});
+
+async function decide(approved) {
+  const includeLines = approved ? [...$('lines').querySelectorAll('input:checked')].map(i => i.value) : [];
+  $('approve').disabled = $('reject').disabled = true;
+  const res = await fetch(`/runs/${runId}/decision`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approved, note: $('note').value, includeLines }) });
+  $('approve').disabled = $('reject').disabled = false;
+  if (!res.ok) log(`\nDecision failed: ${(await res.json()).error}\n`, 'err');
+  else $('approval').classList.add('hidden');
+}
+$('approve').addEventListener('click', () => decide(true));
+$('reject').addEventListener('click', () => decide(false));
+
+// reopen a run after a refresh: /#<runId>
+if (location.hash.length > 1) follow(location.hash.slice(1));
+</script>
+</body>
+</html>

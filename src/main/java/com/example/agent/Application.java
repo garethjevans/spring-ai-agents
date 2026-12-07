@@ -11,7 +11,11 @@ import com.example.agent.CveApprovalAgent.Decision;
 import com.example.agent.CveGraphAgent.CveReport;
 import java.util.Scanner;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.checkpoint.CheckpointStore;
+import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
 import org.springframework.ai.agent.checkpoint.InMemoryCheckpointStore;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.frame.ChatModelFrame.TextDelta;
@@ -56,14 +60,20 @@ public class Application {
         return CveGraphAgent.create(chatModel, new CveTools());
     }
 
+    /** In-memory by default; set cve.checkpoint-dir to persist paused runs (the UI profile does). */
     @Bean
-    Agent<String, ActionResult> cveApprovalAgent(ChatModel chatModel) {
-        // dry-run actions + in-memory checkpoints: swap in real actions / a FileCheckpointStore as needed
-        return CveApprovalAgent.create(chatModel, BackportActions.dryRun(), new InMemoryCheckpointStore(),
-                new CveTools());
+    CheckpointStore checkpointStore(@Value("${cve.checkpoint-dir:}") String dir) {
+        return dir.isBlank() ? new InMemoryCheckpointStore() : new FileCheckpointStore(new java.io.File(dir));
     }
 
     @Bean
+    Agent<String, ActionResult> cveApprovalAgent(ChatModel chatModel, CheckpointStore store) {
+        // dry-run actions: swap in a real BackportActions once you want this to write to GitHub/Jira
+        return CveApprovalAgent.create(chatModel, BackportActions.dryRun(), store, new CveTools());
+    }
+
+    @Bean
+    @Profile("!ui")
     CommandLineRunner run(Agent<String, String> cveAgent, Agent<String, CveReport> cveGraphAgent,
             Agent<String, ActionResult> cveApprovalAgent) {
         return args -> {

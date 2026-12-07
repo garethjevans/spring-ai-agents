@@ -15,15 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Runs the graph against a scripted model and stub tools: no network, no API key. */
 class CveGraphAgentTest {
 
-    static final String FIX_INFO = """
-            {"repository":"example/lib","fixCommit":"abc123","firstFixedRelease":"2.0.1",
-             "affectedReleaseLines":["1.x","2.x"]}""";
-
-    static final String REPORT = """
-            {"cveId":"CVE-2099-0001","repository":"example/lib","fixCommit":"abc123","firstFixedRelease":"2.0.1",
-             "backports":[
-               {"releaseLine":"2.x","verdict":"ALREADY_FIXED","reasoning":"2.0.1 contains the fix"},
-               {"releaseLine":"1.x","verdict":"BACKPORTABLE","reasoning":"same code, patch applies"}]}""";
+    static final String FIX_INFO = Fixtures.FIX_INFO;
+    static final String REPORT = Fixtures.REPORT;
 
     /** Same tool names as {@link CveTools}, but canned and recording their calls. */
     static class StubTools {

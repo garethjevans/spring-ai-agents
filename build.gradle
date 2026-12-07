@@ -24,6 +24,7 @@ dependencyManagement {
 
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter'
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.ai:spring-ai-starter-model-anthropic'
     implementation 'org.springframework.experimental.ai:spring-ai-agent:0.8.0'
     implementation 'org.springframework.experimental.ai:spring-ai-agent-checkpoint:0.8.0'

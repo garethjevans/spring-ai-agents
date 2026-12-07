@@ -14,7 +14,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 /** Read-only tools the CVE agent uses to research a vulnerability. */
 public class CveTools {
 
-    static final Pattern CVE_ID = Pattern.compile("CVE-\\d{4}-\\d{4,}");
+    public static final Pattern CVE_ID = Pattern.compile("CVE-\\d{4}-\\d{4,}");
     private static final int MAX_CHARS = 30_000;
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();

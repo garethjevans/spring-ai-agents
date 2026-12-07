@@ -36,6 +36,18 @@ gradle bootRun --args="--approve CVE-2022-22965"
 
 The run pauses after the assessment, shows the report and asks `Proceed with backport actions? [y/N]`. Only on `y` does the `act` stage run (`BackportActions`; the default is a dry run that just lists the PRs it would open). Resuming needs a checkpoint store: the CLI uses an in-memory one, use `FileCheckpointStore` to let a run wait across restarts.
 
+## Web UI
+
+```
+gradle bootRun --args="--spring.profiles.active=ui"
+```
+
+Open http://localhost:8080, enter a CVE id and watch the flow (`locate → assess → approve → act`) with the live model/tool activity. When the run pauses, an approval card shows the report; untick release lines to drop them, then Approve or Reject. The URL hash (`/#<runId>`) reopens a run after a refresh.
+
+- `POST /runs {cveId}` starts a run, `GET /runs/{id}` returns a snapshot, `GET /runs/{id}/events` is the SSE stream (history is replayed first), `POST /runs/{id}/decision {approved, note, includeLines}` resumes it.
+- Paused runs are checkpointed to `.checkpoints/`, so they survive a restart.
+- The server only listens on `127.0.0.1`: approving can trigger actions, and the UI has no authentication yet. Add Spring Security before exposing it.
+
 The model is configured in `src/main/resources/application.properties` (`claude-sonnet-5-5`).
 
 ## Layout
@@ -43,6 +55,7 @@ The model is configured in `src/main/resources/application.properties` (`claude-
 - `Application.java` - builds the `ChatClientAgent` (system prompt + tools) and streams the run.
 - `CveGraphAgent.java` - the same task as a `ModelGraphAgent`: `locate` (CVE -> `FixInfo`) then `assess` (-> `CveReport`), each a tool-call loop.
 - `CveApprovalAgent.java` - adds an interrupt (human approval) node and an `act` node; `BackportActions.java` is the side-effecting step.
+- `ui/` - `RunService` (background runs, event history, resume), `RunController` (REST + SSE) and `static/index.html` (the page).
 - `CveTools.java` - read-only tools: `lookupCve` (OSV/NVD) and `githubApi` (GitHub REST GET).
 
 ## Tests
